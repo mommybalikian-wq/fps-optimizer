@@ -4,16 +4,19 @@ import org.bukkit.Bukkit;
 import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.NamespacedKey;
+import org.bukkit.Particle;
 import org.bukkit.Sound;
 import org.bukkit.World;
 import org.bukkit.command.Command;
 import org.bukkit.command.CommandSender;
 import org.bukkit.configuration.file.YamlConfiguration;
 import org.bukkit.enchantments.Enchantment;
+import org.bukkit.entity.AbstractArrow;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.Player;
 import org.bukkit.entity.Projectile;
 import org.bukkit.entity.WitherSkull;
+import org.bukkit.entity.Wolf;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
@@ -34,6 +37,7 @@ import org.bukkit.inventory.meta.SkullMeta;
 import org.bukkit.permissions.PermissionAttachment;
 import org.bukkit.persistence.PersistentDataType;
 import org.bukkit.plugin.java.JavaPlugin;
+import org.bukkit.scheduler.BukkitRunnable;
 import org.bukkit.util.RayTraceResult;
 import org.bukkit.util.Vector;
 
@@ -77,6 +81,7 @@ public class AdminGui extends JavaPlugin implements Listener {
     private final List<Material> allItems = new ArrayList<>();
     // set only while one of our explosions is being created, so we can scale its damage
     private Double explosionMult = null;
+    private final Map<String, Long> cooldowns = new HashMap<>();
 
     // ------------------------------------------------------------ lifecycle
 
@@ -170,6 +175,25 @@ public class AdminGui extends JavaPlugin implements Listener {
         return tag(it, "tpstick");
     }
 
+    private ItemStack stabShot() {
+        ItemStack it = item(Material.BOW, "§c§lStab Shot",
+                "§7Fast arrows that pierce through", "§7everything in a line.");
+        return tag(it, "stabshot");
+    }
+
+    private ItemStack orbitalRod() {
+        ItemStack it = item(Material.LIGHTNING_ROD, "§b§lOrbital Strike Rod",
+                "§7Right click a spot to call down", "§7an orbital strike.");
+        return tag(it, "orbital");
+    }
+
+    private ItemStack dogRod() {
+        ItemStack it = item(Material.BONE, "§6§lDog Rod",
+                "§7Right click: teleport your dogs to you", "§7(spawns up to 100)",
+                "§7Sneak + right click: dismiss rod dogs");
+        return tag(it, "dogrod");
+    }
+
     // ------------------------------------------------------------ menus
 
     private void openMain(Player p) {
@@ -191,6 +215,12 @@ public class AdminGui extends JavaPlugin implements Listener {
                 "§7Blow someone up (and launch them)"));
         m.inv.setItem(19, item(Material.STICK, "§dGet: Teleport Stick",
                 "§7Right click to teleport where you look"));
+        m.inv.setItem(20, item(Material.BOW, "§cGet: Stab Shot",
+                "§7Piercing, fast, hard-hitting arrows"));
+        m.inv.setItem(21, item(Material.LIGHTNING_ROD, "§bGet: Orbital Strike Rod",
+                "§7Call down an orbital strike"));
+        m.inv.setItem(22, item(Material.BONE, "§6Get: Dog Rod",
+                "§7Teleports 100 dogs to you"));
         m.inv.setItem(31, item(Material.BARRIER, "§cClose"));
         p.openInventory(m.inv);
     }
@@ -310,6 +340,12 @@ public class AdminGui extends JavaPlugin implements Listener {
                     case 16: later(() -> openPicker(p, Mode.EXPLODE)); break;
                     case 19: give(p, tpStick());
                              p.sendMessage("§dYou got the Teleport Stick."); break;
+                    case 20: give(p, stabShot(), new ItemStack(Material.ARROW, 64));
+                             p.sendMessage("§cYou got the Stab Shot."); break;
+                    case 21: give(p, orbitalRod());
+                             p.sendMessage("§bYou got the Orbital Strike Rod."); break;
+                    case 22: give(p, dogRod());
+                             p.sendMessage("§6You got the Dog Rod."); break;
                     case 31: later(p::closeInventory); break;
                     default: break;
                 }
@@ -493,20 +529,39 @@ public class AdminGui extends JavaPlugin implements Listener {
     public void onShoot(EntityShootBowEvent e) {
         if (!(e.getEntity() instanceof Player)) return;
         Player p = (Player) e.getEntity();
-        if (!isTag(e.getBow(), "nukeshot")) return;
+        boolean nuke = isTag(e.getBow(), "nukeshot");
+        boolean stab = isTag(e.getBow(), "stabshot");
+        if (!nuke && !stab) return;
         if (!p.hasPermission("adminmenu.use")) {
             e.setCancelled(true);
             return;
         }
-        e.getProjectile().getPersistentDataContainer().set(KEY, PersistentDataType.STRING, "nuke");
-        e.getProjectile().setGlowing(true);
-        e.getProjectile().setFireTicks(200);
+        Entity proj = e.getProjectile();
+        if (nuke) {
+            proj.getPersistentDataContainer().set(KEY, PersistentDataType.STRING, "nuke");
+            proj.setGlowing(true);
+            proj.setFireTicks(200);
+        } else {
+            proj.getPersistentDataContainer().set(KEY, PersistentDataType.STRING, "stab");
+            proj.setVelocity(proj.getVelocity().multiply(getConfig().getDouble("stab-speed", 1.5)));
+            if (proj instanceof AbstractArrow) {
+                AbstractArrow a = (AbstractArrow) proj;
+                a.setPierceLevel(getConfig().getInt("stab-pierce", 5));
+                a.setDamage(getConfig().getDouble("stab-damage", 6.0));
+                a.setCritical(true);
+                a.setPickupStatus(AbstractArrow.PickupStatus.DISALLOWED);
+            }
+        }
     }
 
     @EventHandler
     public void onHit(ProjectileHitEvent e) {
         Projectile proj = e.getEntity();
         String tag = proj.getPersistentDataContainer().get(KEY, PersistentDataType.STRING);
+        if ("stab".equals(tag)) {
+            if (e.getHitBlock() != null) proj.remove();
+            return;
+        }
         if (!"nuke".equals(tag)) return;
 
         Location loc = proj.getLocation();
@@ -538,6 +593,9 @@ public class AdminGui extends JavaPlugin implements Listener {
             } else if ("withershot".equals(tag)) {
                 multiplier = mult("withershot");
                 apply = true;
+            } else if ("stab".equals(tag)) {
+                multiplier = mult("stab");
+                apply = true;
             }
         }
         if (!apply && explosionMult != null
@@ -565,7 +623,9 @@ public class AdminGui extends JavaPlugin implements Listener {
         ItemStack hand = p.getInventory().getItemInMainHand();
         boolean wither = isTag(hand, "withershot");
         boolean tp = isTag(hand, "tpstick");
-        if (!wither && !tp) return;
+        boolean orbital = isTag(hand, "orbital");
+        boolean dogs = isTag(hand, "dogrod");
+        if (!wither && !tp && !orbital && !dogs) return;
 
         e.setCancelled(true);
         if (!p.hasPermission("adminmenu.use")) return;
@@ -580,16 +640,138 @@ public class AdminGui extends JavaPlugin implements Listener {
             return;
         }
 
-        double range = getConfig().getDouble("tp-range", 120.0);
+        if (dogs) {
+            if (!cooling(p, "dogs", getConfig().getDouble("cooldown-dogs", 3.0))) useDogRod(p);
+            return;
+        }
+
+        double range = orbital ? getConfig().getDouble("orbital-range", 200.0)
+                : getConfig().getDouble("tp-range", 120.0);
         RayTraceResult r = p.rayTraceBlocks(range);
         if (r == null || r.getHitBlock() == null) {
             p.sendMessage("§cNo block in range.");
             return;
         }
+
+        if (orbital) {
+            if (cooling(p, "orbital", getConfig().getDouble("cooldown-orbital", 10.0))) return;
+            orbitalStrike(p, r.getHitPosition().toLocation(p.getWorld()));
+            return;
+        }
+
         Location dest = r.getHitBlock().getLocation().add(0.5, 1, 0.5);
         dest.setYaw(p.getLocation().getYaw());
         dest.setPitch(p.getLocation().getPitch());
         p.teleport(dest);
         p.playSound(dest, Sound.ENTITY_ENDERMAN_TELEPORT, 1f, 1f);
+    }
+
+    // ------------------------------------------------------------ Orbital Strike + Dog Rod
+
+    private boolean cooling(Player p, String key, double seconds) {
+        String k = p.getUniqueId() + ":" + key;
+        long now = System.currentTimeMillis();
+        Long until = cooldowns.get(k);
+        if (until != null && now < until) {
+            p.sendMessage("§cCooldown: " + String.format("%.1f", (until - now) / 1000.0) + "s");
+            return true;
+        }
+        cooldowns.put(k, now + (long) (seconds * 1000));
+        return false;
+    }
+
+    private void orbitalStrike(Player p, Location target) {
+        World w = target.getWorld();
+        double radius = getConfig().getDouble("orbital-radius", 8.0);
+        int waves = getConfig().getInt("orbital-waves", 30);
+        int charge = getConfig().getInt("orbital-charge-ticks", 40);
+        float power = (float) getConfig().getDouble("orbital-power", 4.0);
+        boolean blocks = getConfig().getBoolean("orbital-breaks-blocks", true);
+        double dmg = mult("orbital");
+
+        w.playSound(target, Sound.BLOCK_BEACON_ACTIVATE, 5f, 1f);
+        p.sendMessage("§bOrbital strike inbound...");
+
+        new BukkitRunnable() {
+            int ticks = 0;
+            int fired = 0;
+
+            @Override
+            public void run() {
+                if (ticks < charge) {
+                    for (int y = 0; y < 80; y += 2) {
+                        w.spawnParticle(Particle.END_ROD, target.getX(), target.getY() + y, target.getZ(),
+                                1, 0, 0, 0, 0);
+                    }
+                    ticks += 2;
+                    return;
+                }
+                if (fired < waves) {
+                    double ang = Math.random() * Math.PI * 2;
+                    double r = Math.random() * radius;
+                    Location l = target.clone().add(Math.cos(ang) * r, 0, Math.sin(ang) * r);
+                    w.strikeLightningEffect(l);
+                    boom(l, power, false, blocks, p, dmg);
+                    fired++;
+                    return;
+                }
+                w.playSound(target, Sound.ENTITY_GENERIC_EXPLODE, 5f, 0.5f);
+                boom(target, power * 2.5f, false, blocks, p, dmg);
+                cancel();
+            }
+        }.runTaskTimer(this, 0L, 2L);
+    }
+
+    private Location scatter(Location base) {
+        double ang = Math.random() * Math.PI * 2;
+        double r = 1.5 + Math.random() * 4;
+        return base.clone().add(Math.cos(ang) * r, 0, Math.sin(ang) * r);
+    }
+
+    private void useDogRod(Player p) {
+        // sneak + right click: remove the dogs this rod spawned
+        if (p.isSneaking()) {
+            int removed = 0;
+            for (World w : Bukkit.getWorlds()) {
+                for (Wolf wolf : w.getEntitiesByClass(Wolf.class)) {
+                    String t = wolf.getPersistentDataContainer().get(KEY, PersistentDataType.STRING);
+                    if ("dog".equals(t) && p.getUniqueId().equals(wolf.getOwnerUniqueId())) {
+                        wolf.remove();
+                        removed++;
+                    }
+                }
+            }
+            p.sendMessage("§6Dismissed " + removed + " dogs.");
+            return;
+        }
+
+        int count = getConfig().getInt("dog-count", 100);
+        Location base = p.getLocation();
+
+        List<Wolf> mine = new ArrayList<>();
+        for (World w : Bukkit.getWorlds()) {
+            for (Wolf wolf : w.getEntitiesByClass(Wolf.class)) {
+                if (wolf.isTamed() && p.getUniqueId().equals(wolf.getOwnerUniqueId())) mine.add(wolf);
+            }
+        }
+
+        int moved = 0;
+        for (Wolf wolf : mine) {
+            if (moved >= count) break;
+            wolf.setSitting(false);
+            wolf.teleport(scatter(base));
+            moved++;
+        }
+
+        int spawned = 0;
+        while (moved + spawned < count) {
+            p.getWorld().spawn(scatter(base), Wolf.class, dog -> {
+                dog.setTamed(true);
+                dog.setOwner(p);
+                dog.getPersistentDataContainer().set(KEY, PersistentDataType.STRING, "dog");
+            });
+            spawned++;
+        }
+        p.sendMessage("§6Woof! " + moved + " teleported, " + spawned + " spawned.");
     }
 }

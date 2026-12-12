@@ -1,0 +1,8 @@
+Needs Java 21 + Maven.
+
+  mvn package
+
+Jar ends up at target/AdminGui.jar -> drop in your server's plugins/ folder.
+
+No Maven? Push this folder to a GitHub repo, open the Actions tab,
+run "Build jar", and download the AdminGui artifact.

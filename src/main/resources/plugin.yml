@@ -1,0 +1,14 @@
+name: AdminGui
+version: 1.0
+main: dev.admingui.AdminGui
+api-version: "1.21"
+description: Admin GUI with dupe, perms, and troll items
+commands:
+  adminmenu:
+    description: Open the admin menu
+    aliases: [am, agui]
+    permission: adminmenu.use
+permissions:
+  adminmenu.use:
+    description: Use the admin menu and its items
+    default: op

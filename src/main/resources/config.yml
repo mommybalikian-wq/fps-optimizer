@@ -1,0 +1,32 @@
+# attachment = built-in (saved in data.yml, reapplied on join)
+# luckperms  = also runs "lp user <name> permission set/unset <perm>" from console
+perm-mode: attachment
+
+# Nuke Shot (bow)
+nuke-power: 12.0          # TNT is 4.0
+nuke-breaks-blocks: true
+nuke-fire: false
+
+# Withershot (blaze rod)
+wither-charged: false     # true = blue skulls, hit harder
+wither-speed: 2.0
+
+# Jack o' lantern head prank
+pumpkin-curse: true       # curse of binding so they can't take it off
+
+# Permissions shown in the perms menu (max 45)
+grantable-permissions:
+  - essentials.fly
+  - essentials.gamemode
+  - essentials.tp
+  - essentials.tpa
+  - essentials.heal
+  - essentials.feed
+  - essentials.vanish
+  - worldedit.*
+  - minecraft.command.gamemode
+  - minecraft.command.give
+  - minecraft.command.tp
+  - minecraft.command.kick
+  - minecraft.command.ban
+  - adminmenu.use

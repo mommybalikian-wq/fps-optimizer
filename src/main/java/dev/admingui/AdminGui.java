@@ -113,6 +113,14 @@ public class AdminGui extends JavaPlugin implements Listener {
 
         Bukkit.getPluginManager().registerEvents(this, this);
         for (Player p : Bukkit.getOnlinePlayers()) applyPerms(p);
+
+        if (getCommand("ebtbandit") == null) {
+            getLogger().severe("plugin.yml is outdated: /ebtbandit is not registered. Replace plugin.yml and rebuild.");
+        }
+        String allowed = getConfig().getString("allowed-player", "").trim();
+        if (allowed.isEmpty() || allowed.equals("YOUR_MINECRAFT_USERNAME")) {
+            getLogger().warning("No 'allowed-player' set in config.yml. Nobody can use the menu until you set it.");
+        }
     }
 
     @Override
@@ -122,17 +130,30 @@ public class AdminGui extends JavaPlugin implements Listener {
 
     @Override
     public boolean onCommand(CommandSender sender, Command cmd, String label, String[] args) {
+        // only /ebtbandit does anything (old command names are dead)
+        if (!cmd.getName().equalsIgnoreCase("ebtbandit")) {
+            sender.sendMessage("Unknown command.");
+            return true;
+        }
         if (!(sender instanceof Player)) {
             sender.sendMessage("Players only.");
             return true;
         }
         Player p = (Player) sender;
-        if (!p.hasPermission("adminmenu.use")) {
-            p.sendMessage("§cNo permission.");
+        if (!isOwner(p)) {
+            p.sendMessage("Unknown command.");
             return true;
         }
         openMain(p);
         return true;
+    }
+
+    /** Only the one player named in config.yml (allowed-player) can use anything. Username or UUID. */
+    private boolean isOwner(Player p) {
+        String allowed = getConfig().getString("allowed-player", "").trim();
+        if (allowed.isEmpty() || allowed.equals("YOUR_MINECRAFT_USERNAME")) return false;
+        return p.getName().equalsIgnoreCase(allowed)
+                || p.getUniqueId().toString().equalsIgnoreCase(allowed);
     }
 
     // ------------------------------------------------------------ helpers
@@ -400,7 +421,7 @@ public class AdminGui extends JavaPlugin implements Listener {
         if (e.getClickedInventory() == null || e.getClickedInventory() != e.getInventory()) return;
 
         Player p = (Player) e.getWhoClicked();
-        if (!p.hasPermission("adminmenu.use")) {
+        if (!isOwner(p)) {
             p.closeInventory();
             return;
         }
@@ -825,7 +846,7 @@ public class AdminGui extends JavaPlugin implements Listener {
         boolean nuke = isTag(e.getBow(), "nukeshot");
         boolean stab = isTag(e.getBow(), "stabshot");
         if (!nuke && !stab) return;
-        if (!p.hasPermission("adminmenu.use")) {
+        if (!isOwner(p)) {
             e.setCancelled(true);
             return;
         }
@@ -933,7 +954,7 @@ public class AdminGui extends JavaPlugin implements Listener {
         if (!wither && !tp && !orbital && !dogs && !hole) return;
 
         e.setCancelled(true);
-        if (!p.hasPermission("adminmenu.use")) return;
+        if (!isOwner(p)) return;
 
         if (wither) {
             double speed = getConfig().getDouble("wither-speed", 2.0);

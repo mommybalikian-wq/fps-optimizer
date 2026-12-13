@@ -1,18 +1,88 @@
+# ONLY this player can open the menu or use any of the items.
+# Put your exact Minecraft username here (or your UUID). Not even ops get access.
+allowed-player: "YOUR_MINECRAFT_USERNAME"
+
 # attachment = built-in (saved in data.yml, reapplied on join)
 # luckperms  = also runs "lp user <name> permission set/unset <perm>" from console
 perm-mode: attachment
 
+# Damage multipliers per item.
+# 1.0 = normal, 2.0 = double damage, 0.5 = half, 0 = no damage at all.
+damage-multipliers:
+  nuke: 1.0        # Nuke Shot explosion + arrow hit
+  withershot: 1.0  # Withershot skulls
+  troll: 1.0       # Troll: Explode Player
+  stab: 1.0        # Stab Shot arrows
+  orbital: 1.0     # Orbital Strike TNT + finale
+  blackhole: 1.0   # Black Hole damage
+
+# Kick / ban messages
+kick-reason: "Kicked by an admin."
+ban-reason: "Banned by an admin."
+
 # Nuke Shot (bow)
-nuke-power: 12.0          # TNT is 4.0
+nuke-power: 12.0          # explosion size. TNT is 4.0
 nuke-breaks-blocks: true
 nuke-fire: false
 
+# Stab Shot (bow)
+stab-damage: 6.0
+stab-speed: 1.5
+stab-pierce: 5
+
+# Orbital Strike Rod (TNT rain)
+orbital-range: 200.0        # how far you can aim
+orbital-radius: 8.0         # spread of the rain
+orbital-charge-ticks: 40    # beam warning first (20 ticks = 1 second)
+orbital-rain-seconds: 5.0   # how long TNT rains
+orbital-tnt-per-wave: 2     # TNT spawned every 2 ticks (2 = about 100 TNT in 5s)
+orbital-height: 40.0        # how high above the target the TNT spawns
+orbital-tnt-fuse: 55        # fuse in ticks (tuned to blow up near the ground)
+orbital-tnt-power: 4.0      # size of each TNT blast
+orbital-finale-power: 10.0  # big final blast. 0 = no finale
+orbital-breaks-blocks: true
+cooldown-orbital: 10.0      # seconds
+
+# Dog Rod
+dog-count: 100
+dog-armor: true             # wolf armor on spawned dogs
+cooldown-dogs: 3.0          # seconds
+
+# Black Hole Rod
+blackhole-range: 100.0
+blackhole-radius: 12.0
+blackhole-seconds: 10.0
+blackhole-pull: 0.35
+blackhole-damage: 2.0       # damage every half second near the center
+blackhole-eats-blocks: true
+blackhole-blocks-per-tick: 3
+blackhole-max-blocks: 300
+blackhole-pulls-players: true
+cooldown-blackhole: 15.0    # seconds
+
+# Entity 404
+entity404-ticks: 2          # how long it stays (1 tick = 1/20 second)
+
+# Cave Dweller Deluxe
+cavedweller-seconds: 20        # max time it lingers
+cavedweller-stare-seconds: 1.5 # vanishes after being looked at this long
+cavedweller-vanish-distance: 6.0
+cavedweller-max-light: 4       # "dark" spot = light level at or below this
+cavedweller-darkness: true     # brief darkness effect when it vanishes
+
 # Withershot (blaze rod)
-wither-charged: false     # true = blue skulls, hit harder
+wither-charged: false
 wither-speed: 2.0
 
+# Troll: Explode Player
+troll-power: 3.0
+troll-breaks-blocks: false
+
+# Teleport Stick
+tp-range: 120.0
+
 # Jack o' lantern head prank
-pumpkin-curse: true       # curse of binding so they can't take it off
+pumpkin-curse: true
 
 # Permissions shown in the perms menu (max 45)
 grantable-permissions:
@@ -29,4 +99,3 @@ grantable-permissions:
   - minecraft.command.tp
   - minecraft.command.kick
   - minecraft.command.ban
-  - adminmenu.use

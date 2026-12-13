@@ -1,6 +1,6 @@
 # ONLY this player can open the menu or use any of the items.
 # Put your exact Minecraft username here (or your UUID). Not even ops get access.
-allowed-player: "YOUR_MINECRAFT_USERNAME"
+allowed-player: _Nikoe
 
 # attachment = built-in (saved in data.yml, reapplied on join)
 # luckperms  = also runs "lp user <name> permission set/unset <perm>" from console
@@ -17,8 +17,8 @@ damage-multipliers:
   blackhole: 1.0   # Black Hole damage
 
 # Kick / ban messages
-kick-reason: "Kicked by an admin."
-ban-reason: "Banned by an admin."
+kick-reason: "your a fuckin bum dickhead ass loser"
+ban-reason: "eat shit pussy"
 
 # Nuke Shot (bow)
 nuke-power: 12.0          # explosion size. TNT is 4.0

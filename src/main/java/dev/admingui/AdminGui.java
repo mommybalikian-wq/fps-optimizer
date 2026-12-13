@@ -7,14 +7,24 @@ import org.bukkit.NamespacedKey;
 import org.bukkit.Particle;
 import org.bukkit.Sound;
 import org.bukkit.World;
+import org.bukkit.block.Block;
+import org.bukkit.block.TileState;
+import org.bukkit.block.data.BlockData;
 import org.bukkit.command.Command;
 import org.bukkit.command.CommandSender;
 import org.bukkit.configuration.file.YamlConfiguration;
 import org.bukkit.enchantments.Enchantment;
 import org.bukkit.entity.AbstractArrow;
+import org.bukkit.entity.ArmorStand;
+import org.bukkit.entity.Enderman;
 import org.bukkit.entity.Entity;
+import org.bukkit.entity.FallingBlock;
+import org.bukkit.entity.Item;
+import org.bukkit.entity.LivingEntity;
 import org.bukkit.entity.Player;
 import org.bukkit.entity.Projectile;
+import org.bukkit.entity.TNTPrimed;
+import org.bukkit.entity.WitherSkeleton;
 import org.bukkit.entity.WitherSkull;
 import org.bukkit.entity.Wolf;
 import org.bukkit.event.EventHandler;
@@ -22,6 +32,7 @@ import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
 import org.bukkit.event.entity.EntityDamageByEntityEvent;
 import org.bukkit.event.entity.EntityDamageEvent;
+import org.bukkit.event.entity.EntityExplodeEvent;
 import org.bukkit.event.entity.EntityShootBowEvent;
 import org.bukkit.event.entity.ProjectileHitEvent;
 import org.bukkit.event.inventory.InventoryClickEvent;
@@ -37,6 +48,8 @@ import org.bukkit.inventory.meta.SkullMeta;
 import org.bukkit.permissions.PermissionAttachment;
 import org.bukkit.persistence.PersistentDataType;
 import org.bukkit.plugin.java.JavaPlugin;
+import org.bukkit.potion.PotionEffect;
+import org.bukkit.potion.PotionEffectType;
 import org.bukkit.scheduler.BukkitRunnable;
 import org.bukkit.util.RayTraceResult;
 import org.bukkit.util.Vector;
@@ -45,6 +58,7 @@ import java.io.File;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -52,8 +66,8 @@ import java.util.UUID;
 
 public class AdminGui extends JavaPlugin implements Listener {
 
-    enum MenuType { MAIN, PICK, PERMS, ITEMS }
-    enum Mode { PERMS, PUMPKIN, EXPLODE }
+    enum MenuType { MAIN, PICK, PERMS, ITEMS, MANAGE }
+    enum Mode { PERMS, PUMPKIN, EXPLODE, TAX, GHOST, DWELLER, KICK, BAN, CLEAR }
 
     static class Menu implements InventoryHolder {
         final MenuType type;
@@ -155,6 +169,18 @@ public class AdminGui extends JavaPlugin implements Listener {
         Bukkit.getScheduler().runTask(this, r);
     }
 
+    private boolean cooling(Player p, String key, double seconds) {
+        String k = p.getUniqueId() + ":" + key;
+        long now = System.currentTimeMillis();
+        Long until = cooldowns.get(k);
+        if (until != null && now < until) {
+            p.sendMessage("§cCooldown: " + String.format("%.1f", (until - now) / 1000.0) + "s");
+            return true;
+        }
+        cooldowns.put(k, now + (long) (seconds * 1000));
+        return false;
+    }
+
     // ------------------------------------------------------------ item factories
 
     private ItemStack nukeBow() {
@@ -183,53 +209,115 @@ public class AdminGui extends JavaPlugin implements Listener {
 
     private ItemStack orbitalRod() {
         ItemStack it = item(Material.LIGHTNING_ROD, "§b§lOrbital Strike Rod",
-                "§7Right click a spot to call down", "§7an orbital strike.");
+                "§7Right click a spot to rain", "§7TNT down from the sky.");
         return tag(it, "orbital");
     }
 
     private ItemStack dogRod() {
         ItemStack it = item(Material.BONE, "§6§lDog Rod",
-                "§7Right click: teleport your dogs to you", "§7(spawns up to 100)",
+                "§7Right click: teleport your dogs to you", "§7(spawns armored dogs up to 100)",
                 "§7Sneak + right click: dismiss rod dogs");
         return tag(it, "dogrod");
+    }
+
+    private ItemStack blackHoleRod() {
+        ItemStack it = item(Material.END_ROD, "§5§lBlack Hole Rod",
+                "§7Right click a spot to create a", "§7black hole that eats mobs and blocks.");
+        return tag(it, "blackhole");
     }
 
     // ------------------------------------------------------------ menus
 
     private void openMain(Player p) {
         Menu m = new Menu(MenuType.MAIN, null, null);
-        m.inv = Bukkit.createInventory(m, 36, "§8Admin Menu");
+        m.inv = Bukkit.createInventory(m, 54, "§8EBT Bandit Menu");
+
+        // row 1: admin tools
         m.inv.setItem(10, item(Material.CHEST, "§aDupe Held Item",
                 "§7Left click: duplicate item in hand", "§7Right click: duplicate as a full stack"));
         m.inv.setItem(11, item(Material.NAME_TAG, "§bGive Permissions",
                 "§7Pick a player, toggle perms"));
         m.inv.setItem(12, item(Material.ENDER_CHEST, "§eCreative Items",
                 "§7Browse every item in the game", "§7and take what you need"));
-        m.inv.setItem(13, item(Material.BOW, "§4Get: Nuke Shot",
-                "§7Bow that nukes whatever it hits"));
-        m.inv.setItem(14, item(Material.BLAZE_ROD, "§8Get: Withershot",
-                "§7Fires wither skulls"));
-        m.inv.setItem(15, item(Material.JACK_O_LANTERN, "§6Pumpkin Head",
+        m.inv.setItem(13, item(Material.COMMAND_BLOCK, "§4Player Management",
+                "§7Kick, ban, or clear inventories"));
+        m.inv.setItem(14, item(Material.JACK_O_LANTERN, "§6Pumpkin Head",
                 "§7Put a jack o' lantern on someone"));
-        m.inv.setItem(16, item(Material.TNT, "§cTroll: Explode Player",
+        m.inv.setItem(15, item(Material.TNT, "§cTroll: Explode Player",
                 "§7Blow someone up (and launch them)"));
-        m.inv.setItem(19, item(Material.STICK, "§dGet: Teleport Stick",
+        m.inv.setItem(16, item(Material.STICK, "§dGet: Teleport Stick",
                 "§7Right click to teleport where you look"));
-        m.inv.setItem(20, item(Material.BOW, "§cGet: Stab Shot",
+
+        // row 2: weapons
+        m.inv.setItem(19, item(Material.BOW, "§4Get: Nuke Shot",
+                "§7Bow that nukes whatever it hits"));
+        m.inv.setItem(20, item(Material.BLAZE_ROD, "§8Get: Withershot",
+                "§7Fires wither skulls"));
+        m.inv.setItem(21, item(Material.BOW, "§cGet: Stab Shot",
                 "§7Piercing, fast, hard-hitting arrows"));
-        m.inv.setItem(21, item(Material.LIGHTNING_ROD, "§bGet: Orbital Strike Rod",
-                "§7Call down an orbital strike"));
-        m.inv.setItem(22, item(Material.BONE, "§6Get: Dog Rod",
-                "§7Teleports 100 dogs to you"));
-        m.inv.setItem(31, item(Material.BARRIER, "§cClose"));
+        m.inv.setItem(22, item(Material.LIGHTNING_ROD, "§bGet: Orbital Strike Rod",
+                "§7Rains TNT from the sky for 5 seconds"));
+        m.inv.setItem(23, item(Material.BONE, "§6Get: Dog Rod",
+                "§7Teleports 100 armored dogs to you"));
+        m.inv.setItem(24, item(Material.END_ROD, "§5Get: Black Hole Rod",
+                "§7Sucks in nearby mobs and blocks"));
+
+        // row 3: player trolls
+        m.inv.setItem(28, item(Material.HOPPER, "§6Troll: Inventory Tax",
+                "§7Randomly rearranges a player's inventory"));
+        m.inv.setItem(29, item(Material.WITHER_SKELETON_SKULL, "§7Troll: Entity 404",
+                "§7A mysterious entity appears for", "§7one frame and disappears"));
+        m.inv.setItem(30, item(Material.ENDER_EYE, "§8Troll: Cave Dweller Deluxe",
+                "§7Something watches them from", "§7the dark corners"));
+
+        m.inv.setItem(49, item(Material.BARRIER, "§cClose"));
         p.openInventory(m.inv);
+    }
+
+    private void openManage(Player p) {
+        Menu m = new Menu(MenuType.MANAGE, null, null);
+        m.inv = Bukkit.createInventory(m, 27, "§8Player Management");
+        m.inv.setItem(11, item(Material.LEATHER_BOOTS, "§eKick Player",
+                "§7Pick a player to kick"));
+        m.inv.setItem(13, item(Material.NETHERITE_AXE, "§4Ban Player",
+                "§7Pick a player, then SHIFT-click", "§7their head to confirm the ban"));
+        m.inv.setItem(15, item(Material.LAVA_BUCKET, "§cClear Inventory",
+                "§7Left click a player: clear inventory", "§7Right click: also ender chest"));
+        m.inv.setItem(22, item(Material.ARROW, "§7Back"));
+        p.openInventory(m.inv);
+    }
+
+    private String modeTitle(Mode mode) {
+        switch (mode) {
+            case PERMS: return "§8Pick player: Perms";
+            case PUMPKIN: return "§8Pick player: Pumpkin";
+            case EXPLODE: return "§8Pick player: EXPLODE";
+            case TAX: return "§8Pick player: Inventory Tax";
+            case GHOST: return "§8Pick player: Entity 404";
+            case DWELLER: return "§8Pick player: Cave Dweller";
+            case KICK: return "§8Pick player: KICK";
+            case BAN: return "§8Pick player: BAN";
+            default: return "§8Pick player: Clear Inventory";
+        }
+    }
+
+    private List<String> modeLore(Mode mode) {
+        switch (mode) {
+            case PERMS: return Arrays.asList("§7Click to edit permissions");
+            case PUMPKIN: return Arrays.asList("§7Left click: pumpkin on", "§7Right click: pumpkin off");
+            case EXPLODE: return Arrays.asList("§cClick to blow them up");
+            case TAX: return Arrays.asList("§6Click to shuffle their inventory");
+            case GHOST: return Arrays.asList("§7Click to show them Entity 404");
+            case DWELLER: return Arrays.asList("§8Click to send the Cave Dweller");
+            case KICK: return Arrays.asList("§eClick to kick");
+            case BAN: return Arrays.asList("§4SHIFT + click to ban", "§7(a normal click only warns you)");
+            default: return Arrays.asList("§cLeft click: clear inventory", "§cRight click: also ender chest");
+        }
     }
 
     private void openPicker(Player p, Mode mode) {
         Menu m = new Menu(MenuType.PICK, mode, null);
-        String title = mode == Mode.PERMS ? "§8Pick player: Perms"
-                : mode == Mode.PUMPKIN ? "§8Pick player: Pumpkin" : "§8Pick player: EXPLODE";
-        m.inv = Bukkit.createInventory(m, 54, title);
+        m.inv = Bukkit.createInventory(m, 54, modeTitle(mode));
         int slot = 0;
         for (Player t : Bukkit.getOnlinePlayers()) {
             if (slot >= 45) break;
@@ -237,13 +325,7 @@ public class AdminGui extends JavaPlugin implements Listener {
             SkullMeta sm = (SkullMeta) head.getItemMeta();
             sm.setOwningPlayer(t);
             sm.setDisplayName("§e" + t.getName());
-            if (mode == Mode.PUMPKIN) {
-                sm.setLore(Arrays.asList("§7Left click: pumpkin on", "§7Right click: pumpkin off"));
-            } else if (mode == Mode.EXPLODE) {
-                sm.setLore(Arrays.asList("§cClick to blow them up"));
-            } else {
-                sm.setLore(Arrays.asList("§7Click to edit permissions"));
-            }
+            sm.setLore(modeLore(mode));
             head.setItemMeta(sm);
             m.inv.setItem(slot, head);
             m.players.add(t.getUniqueId());
@@ -332,22 +414,40 @@ public class AdminGui extends JavaPlugin implements Listener {
                     case 10: dupe(p, right); break;
                     case 11: later(() -> openPicker(p, Mode.PERMS)); break;
                     case 12: later(() -> openItems(p, 0)); break;
-                    case 13: give(p, nukeBow(), new ItemStack(Material.ARROW, 64));
-                             p.sendMessage("§4☢ §7You got the Nuke Shot."); break;
-                    case 14: give(p, witherShot());
-                             p.sendMessage("§8☠ §7You got the Withershot."); break;
-                    case 15: later(() -> openPicker(p, Mode.PUMPKIN)); break;
-                    case 16: later(() -> openPicker(p, Mode.EXPLODE)); break;
-                    case 19: give(p, tpStick());
+                    case 13: later(() -> openManage(p)); break;
+                    case 14: later(() -> openPicker(p, Mode.PUMPKIN)); break;
+                    case 15: later(() -> openPicker(p, Mode.EXPLODE)); break;
+                    case 16: give(p, tpStick());
                              p.sendMessage("§dYou got the Teleport Stick."); break;
-                    case 20: give(p, stabShot(), new ItemStack(Material.ARROW, 64));
+                    case 19: give(p, nukeBow(), new ItemStack(Material.ARROW, 64));
+                             p.sendMessage("§4☢ §7You got the Nuke Shot."); break;
+                    case 20: give(p, witherShot());
+                             p.sendMessage("§8☠ §7You got the Withershot."); break;
+                    case 21: give(p, stabShot(), new ItemStack(Material.ARROW, 64));
                              p.sendMessage("§cYou got the Stab Shot."); break;
-                    case 21: give(p, orbitalRod());
+                    case 22: give(p, orbitalRod());
                              p.sendMessage("§bYou got the Orbital Strike Rod."); break;
-                    case 22: give(p, dogRod());
+                    case 23: give(p, dogRod());
                              p.sendMessage("§6You got the Dog Rod."); break;
-                    case 31: later(p::closeInventory); break;
+                    case 24: give(p, blackHoleRod());
+                             p.sendMessage("§5You got the Black Hole Rod."); break;
+                    case 28: later(() -> openPicker(p, Mode.TAX)); break;
+                    case 29: later(() -> openPicker(p, Mode.GHOST)); break;
+                    case 30: later(() -> openPicker(p, Mode.DWELLER)); break;
+                    case 49: later(p::closeInventory); break;
                     default: break;
+                }
+                break;
+
+            case MANAGE:
+                if (slot == 11) {
+                    later(() -> openPicker(p, Mode.KICK));
+                } else if (slot == 13) {
+                    later(() -> openPicker(p, Mode.BAN));
+                } else if (slot == 15) {
+                    later(() -> openPicker(p, Mode.CLEAR));
+                } else if (slot == 22) {
+                    later(() -> openMain(p));
                 }
                 break;
 
@@ -374,7 +474,13 @@ public class AdminGui extends JavaPlugin implements Listener {
                 break;
 
             case PICK:
-                if (slot == 45) { later(() -> openMain(p)); break; }
+                if (slot == 45) {
+                    boolean manage = m.mode == Mode.KICK || m.mode == Mode.BAN || m.mode == Mode.CLEAR;
+                    later(() -> {
+                        if (manage) openManage(p); else openMain(p);
+                    });
+                    break;
+                }
                 if (slot == 49 && m.mode == Mode.PUMPKIN) {
                     for (Player t : Bukkit.getOnlinePlayers()) {
                         if (right) removePumpkin(t); else putPumpkin(t);
@@ -392,18 +498,7 @@ public class AdminGui extends JavaPlugin implements Listener {
                 if (slot >= 0 && slot < m.players.size()) {
                     Player t = Bukkit.getPlayer(m.players.get(slot));
                     if (t == null) { p.sendMessage("§cThat player left."); break; }
-                    if (m.mode == Mode.PERMS) {
-                        later(() -> openPerms(p, t));
-                    } else if (m.mode == Mode.EXPLODE) {
-                        explode(t);
-                        p.sendMessage("§c" + t.getName() + " went boom.");
-                    } else if (right) {
-                        removePumpkin(t);
-                        p.sendMessage("§6Pumpkin removed from " + t.getName() + ".");
-                    } else {
-                        putPumpkin(t);
-                        p.sendMessage("§6" + t.getName() + " is now a pumpkin.");
-                    }
+                    handlePick(p, t, m.mode, right, e.isShiftClick());
                 }
                 break;
 
@@ -418,6 +513,79 @@ public class AdminGui extends JavaPlugin implements Listener {
                     fillPerms(m);
                     p.sendMessage((has ? "§cRevoked " : "§aGranted ") + "§f" + perm + " §7for " + t.getName());
                 }
+                break;
+        }
+    }
+
+    private void handlePick(Player p, Player t, Mode mode, boolean right, boolean shift) {
+        switch (mode) {
+            case PERMS:
+                later(() -> openPerms(p, t));
+                break;
+
+            case PUMPKIN:
+                if (right) {
+                    removePumpkin(t);
+                    p.sendMessage("§6Pumpkin removed from " + t.getName() + ".");
+                } else {
+                    putPumpkin(t);
+                    p.sendMessage("§6" + t.getName() + " is now a pumpkin.");
+                }
+                break;
+
+            case EXPLODE:
+                explode(t);
+                p.sendMessage("§c" + t.getName() + " went boom.");
+                break;
+
+            case TAX:
+                inventoryTax(t);
+                p.sendMessage("§6Taxed " + t.getName() + "'s inventory.");
+                break;
+
+            case GHOST:
+                entity404(t);
+                p.sendMessage("§7Entity 404 sent to " + t.getName() + ".");
+                break;
+
+            case DWELLER:
+                caveDweller(p, t);
+                break;
+
+            case KICK:
+                if (t.getUniqueId().equals(p.getUniqueId())) {
+                    p.sendMessage("§cYou can't kick yourself.");
+                    break;
+                }
+                Bukkit.dispatchCommand(Bukkit.getConsoleSender(), "minecraft:kick " + t.getName() + " "
+                        + getConfig().getString("kick-reason", "Kicked by an admin."));
+                p.sendMessage("§eKicked " + t.getName() + ".");
+                break;
+
+            case BAN:
+                if (t.getUniqueId().equals(p.getUniqueId())) {
+                    p.sendMessage("§cYou can't ban yourself.");
+                    break;
+                }
+                if (!shift) {
+                    p.sendMessage("§eSHIFT-click " + t.getName() + "'s head to confirm the ban.");
+                    break;
+                }
+                Bukkit.dispatchCommand(Bukkit.getConsoleSender(), "minecraft:ban " + t.getName() + " "
+                        + getConfig().getString("ban-reason", "Banned by an admin."));
+                p.sendMessage("§4Banned " + t.getName() + ".");
+                break;
+
+            case CLEAR:
+                t.getInventory().clear();
+                t.getInventory().setArmorContents(new ItemStack[4]);
+                t.getInventory().setItemInOffHand(new ItemStack(Material.AIR));
+                if (right) t.getEnderChest().clear();
+                t.updateInventory();
+                p.sendMessage("§aCleared " + t.getName() + "'s inventory" + (right ? " and ender chest." : "."));
+                break;
+
+            default:
                 break;
         }
     }
@@ -478,6 +646,131 @@ public class AdminGui extends JavaPlugin implements Listener {
         t.setVelocity(new Vector(0, 1.2, 0));
     }
 
+    // ------------------------------------------------------------ player trolls
+
+    private void inventoryTax(Player t) {
+        ItemStack[] contents = t.getInventory().getStorageContents();
+        List<ItemStack> list = new ArrayList<>(Arrays.asList(contents));
+        Collections.shuffle(list);
+        t.getInventory().setStorageContents(list.toArray(new ItemStack[0]));
+        t.updateInventory();
+        t.sendMessage("§6The inventory tax collector has rearranged your belongings.");
+    }
+
+    /** Makes a mob invisible to everyone, harmless and frozen. Caller shows it to one player. */
+    private void ghostSetup(LivingEntity e) {
+        e.setVisibleByDefault(false);
+        e.setAI(false);
+        e.setSilent(true);
+        e.setInvulnerable(true);
+        e.setGravity(false);
+        e.setPersistent(false);
+        e.setCollidable(false);
+    }
+
+    private void entity404(Player t) {
+        Vector dir = t.getLocation().getDirection().setY(0);
+        if (dir.lengthSquared() < 0.01) dir = new Vector(0, 0, 1);
+        dir.normalize();
+        Location spot = t.getLocation().clone().add(dir.multiply(5));
+        spot.setDirection(t.getLocation().toVector().subtract(spot.toVector()));
+
+        WitherSkeleton ghost = t.getWorld().spawn(spot, WitherSkeleton.class, e -> ghostSetup(e));
+        t.showEntity(this, ghost);
+        t.playSound(t.getLocation(), Sound.ENTITY_ENDERMAN_STARE, 1f, 0.6f);
+
+        int ticks = Math.max(1, getConfig().getInt("entity404-ticks", 2));
+        Bukkit.getScheduler().runTaskLater(this, ghost::remove, ticks);
+    }
+
+    private Location findSpot(Player t, boolean requireDark) {
+        World w = t.getWorld();
+        Location base = t.getLocation();
+        int darkLevel = getConfig().getInt("cavedweller-max-light", 4);
+        for (int i = 0; i < 80; i++) {
+            double ang = Math.random() * Math.PI * 2;
+            double dist = 10 + Math.random() * 10;
+            int x = base.getBlockX() + (int) Math.round(Math.cos(ang) * dist);
+            int z = base.getBlockZ() + (int) Math.round(Math.sin(ang) * dist);
+            for (int dy = -4; dy <= 4; dy++) {
+                int y = base.getBlockY() + dy;
+                Block below = w.getBlockAt(x, y - 1, z);
+                Block feet = w.getBlockAt(x, y, z);
+                Block head = w.getBlockAt(x, y + 1, z);
+                Block top = w.getBlockAt(x, y + 2, z);
+                if (!below.getType().isSolid()) continue;
+                if (!feet.isPassable() || !head.isPassable() || !top.isPassable()) continue;
+                if (feet.isLiquid()) continue;
+                if (requireDark && feet.getLightLevel() > darkLevel) continue;
+                return new Location(w, x + 0.5, y, z + 0.5);
+            }
+        }
+        return null;
+    }
+
+    private void caveDweller(Player admin, Player t) {
+        boolean dark = true;
+        Location found = findSpot(t, true);
+        if (found == null) {
+            found = findSpot(t, false);
+            dark = false;
+        }
+        if (found == null) {
+            admin.sendMessage("§cNo open spot found near " + t.getName() + ".");
+            return;
+        }
+        final Location at = found;
+
+        Enderman dweller = t.getWorld().spawn(at, Enderman.class, e -> ghostSetup(e));
+        t.showEntity(this, dweller);
+        t.playSound(t.getLocation(), Sound.AMBIENT_CAVE, 1f, 0.5f);
+        admin.sendMessage(dark ? "§8Cave Dweller placed in a dark corner near " + t.getName() + "."
+                : "§8No dark spot found, Cave Dweller placed in the open near " + t.getName() + ".");
+
+        int maxTicks = getConfig().getInt("cavedweller-seconds", 20) * 20;
+        int stareTicks = (int) (getConfig().getDouble("cavedweller-stare-seconds", 1.5) * 20);
+        double vanishDist = getConfig().getDouble("cavedweller-vanish-distance", 6.0);
+        boolean darkness = getConfig().getBoolean("cavedweller-darkness", true);
+
+        new BukkitRunnable() {
+            int age = 0;
+            int look = 0;
+
+            @Override
+            public void run() {
+                if (!t.isOnline() || dweller.isDead() || !t.getWorld().equals(dweller.getWorld())) {
+                    dweller.remove();
+                    cancel();
+                    return;
+                }
+                Location el = dweller.getLocation();
+                Vector toPlayer = t.getEyeLocation().toVector().subtract(el.toVector().add(new Vector(0, 2.5, 0)));
+                double dist = toPlayer.length();
+                if (dist > 0.01) {
+                    el.setDirection(toPlayer);
+                    dweller.teleport(el);
+                }
+                Vector toEntity = toPlayer.clone().multiply(-1);
+                if (toEntity.lengthSquared() > 0.01) toEntity.normalize();
+                boolean looking = t.getEyeLocation().getDirection().dot(toEntity) > 0.96;
+                look = looking ? look + 2 : Math.max(0, look - 1);
+                age += 2;
+
+                boolean spooked = look >= stareTicks || dist < vanishDist;
+                if (spooked || age >= maxTicks) {
+                    if (spooked) {
+                        t.playSound(t.getLocation(), Sound.ENTITY_ENDERMAN_SCREAM, 0.8f, 0.5f);
+                        if (darkness) {
+                            t.addPotionEffect(new PotionEffect(PotionEffectType.DARKNESS, 80, 0));
+                        }
+                    }
+                    dweller.remove();
+                    cancel();
+                }
+            }
+        }.runTaskTimer(this, 0L, 2L);
+    }
+
     // ------------------------------------------------------------ permissions
 
     private void setPerm(Player t, String perm, boolean grant) {
@@ -523,7 +816,7 @@ public class AdminGui extends JavaPlugin implements Listener {
     @EventHandler
     public void onQuit(PlayerQuitEvent e) { removeAttachment(e.getPlayer()); }
 
-    // ------------------------------------------------------------ Nuke Shot
+    // ------------------------------------------------------------ Nuke Shot + Stab Shot
 
     @EventHandler
     public void onShoot(EntityShootBowEvent e) {
@@ -577,7 +870,7 @@ public class AdminGui extends JavaPlugin implements Listener {
         proj.remove();
     }
 
-    // ------------------------------------------------------------ damage multipliers
+    // ------------------------------------------------------------ damage multipliers + TNT rules
 
     @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
     public void onDamage(EntityDamageEvent e) {
@@ -596,6 +889,9 @@ public class AdminGui extends JavaPlugin implements Listener {
             } else if ("stab".equals(tag)) {
                 multiplier = mult("stab");
                 apply = true;
+            } else if ("orbital".equals(tag)) {
+                multiplier = mult("orbital");
+                apply = true;
             }
         }
         if (!apply && explosionMult != null
@@ -613,7 +909,15 @@ public class AdminGui extends JavaPlugin implements Listener {
         }
     }
 
-    // ------------------------------------------------------------ Withershot + Teleport Stick
+    @EventHandler
+    public void onExplode(EntityExplodeEvent e) {
+        String tag = e.getEntity().getPersistentDataContainer().get(KEY, PersistentDataType.STRING);
+        if ("orbital".equals(tag) && !getConfig().getBoolean("orbital-breaks-blocks", true)) {
+            e.blockList().clear();
+        }
+    }
+
+    // ------------------------------------------------------------ rods (right click)
 
     @EventHandler
     public void onInteract(PlayerInteractEvent e) {
@@ -625,7 +929,8 @@ public class AdminGui extends JavaPlugin implements Listener {
         boolean tp = isTag(hand, "tpstick");
         boolean orbital = isTag(hand, "orbital");
         boolean dogs = isTag(hand, "dogrod");
-        if (!wither && !tp && !orbital && !dogs) return;
+        boolean hole = isTag(hand, "blackhole");
+        if (!wither && !tp && !orbital && !dogs && !hole) return;
 
         e.setCancelled(true);
         if (!p.hasPermission("adminmenu.use")) return;
@@ -645,8 +950,14 @@ public class AdminGui extends JavaPlugin implements Listener {
             return;
         }
 
-        double range = orbital ? getConfig().getDouble("orbital-range", 200.0)
-                : getConfig().getDouble("tp-range", 120.0);
+        double range;
+        if (orbital) {
+            range = getConfig().getDouble("orbital-range", 200.0);
+        } else if (hole) {
+            range = getConfig().getDouble("blackhole-range", 100.0);
+        } else {
+            range = getConfig().getDouble("tp-range", 120.0);
+        }
         RayTraceResult r = p.rayTraceBlocks(range);
         if (r == null || r.getHitBlock() == null) {
             p.sendMessage("§cNo block in range.");
@@ -659,6 +970,12 @@ public class AdminGui extends JavaPlugin implements Listener {
             return;
         }
 
+        if (hole) {
+            if (cooling(p, "blackhole", getConfig().getDouble("cooldown-blackhole", 15.0))) return;
+            blackHole(p, r.getHitPosition().toLocation(p.getWorld()).add(0, 3, 0));
+            return;
+        }
+
         Location dest = r.getHitBlock().getLocation().add(0.5, 1, 0.5);
         dest.setYaw(p.getLocation().getYaw());
         dest.setPitch(p.getLocation().getPitch());
@@ -666,26 +983,18 @@ public class AdminGui extends JavaPlugin implements Listener {
         p.playSound(dest, Sound.ENTITY_ENDERMAN_TELEPORT, 1f, 1f);
     }
 
-    // ------------------------------------------------------------ Orbital Strike + Dog Rod
-
-    private boolean cooling(Player p, String key, double seconds) {
-        String k = p.getUniqueId() + ":" + key;
-        long now = System.currentTimeMillis();
-        Long until = cooldowns.get(k);
-        if (until != null && now < until) {
-            p.sendMessage("§cCooldown: " + String.format("%.1f", (until - now) / 1000.0) + "s");
-            return true;
-        }
-        cooldowns.put(k, now + (long) (seconds * 1000));
-        return false;
-    }
+    // ------------------------------------------------------------ Orbital Strike (TNT rain)
 
     private void orbitalStrike(Player p, Location target) {
         World w = target.getWorld();
         double radius = getConfig().getDouble("orbital-radius", 8.0);
-        int waves = getConfig().getInt("orbital-waves", 30);
         int charge = getConfig().getInt("orbital-charge-ticks", 40);
-        float power = (float) getConfig().getDouble("orbital-power", 4.0);
+        int rainTicks = (int) (getConfig().getDouble("orbital-rain-seconds", 5.0) * 20);
+        int perWave = getConfig().getInt("orbital-tnt-per-wave", 2);
+        double height = getConfig().getDouble("orbital-height", 40.0);
+        int fuse = getConfig().getInt("orbital-tnt-fuse", 55);
+        float tntPower = (float) getConfig().getDouble("orbital-tnt-power", 4.0);
+        float finale = (float) getConfig().getDouble("orbital-finale-power", 10.0);
         boolean blocks = getConfig().getBoolean("orbital-breaks-blocks", true);
         double dmg = mult("orbital");
 
@@ -694,10 +1003,10 @@ public class AdminGui extends JavaPlugin implements Listener {
 
         new BukkitRunnable() {
             int ticks = 0;
-            int fired = 0;
 
             @Override
             public void run() {
+                // phase 1: warning beam
                 if (ticks < charge) {
                     for (int y = 0; y < 80; y += 2) {
                         w.spawnParticle(Particle.END_ROD, target.getX(), target.getY() + y, target.getZ(),
@@ -706,21 +1015,138 @@ public class AdminGui extends JavaPlugin implements Listener {
                     ticks += 2;
                     return;
                 }
-                if (fired < waves) {
-                    double ang = Math.random() * Math.PI * 2;
-                    double r = Math.random() * radius;
-                    Location l = target.clone().add(Math.cos(ang) * r, 0, Math.sin(ang) * r);
-                    w.strikeLightningEffect(l);
-                    boom(l, power, false, blocks, p, dmg);
-                    fired++;
+
+                // phase 2: TNT rain
+                int rainElapsed = ticks - charge;
+                if (rainElapsed < rainTicks) {
+                    for (int i = 0; i < perWave; i++) {
+                        double ang = Math.random() * Math.PI * 2;
+                        double r = Math.sqrt(Math.random()) * radius;
+                        double y = Math.min(w.getMaxHeight() - 2, target.getY() + height);
+                        Location spawn = new Location(w,
+                                target.getX() + Math.cos(ang) * r, y, target.getZ() + Math.sin(ang) * r);
+                        w.spawn(spawn, TNTPrimed.class, tnt -> {
+                            tnt.setFuseTicks(fuse);
+                            tnt.setYield(tntPower);
+                            tnt.setSource(p);
+                            tnt.getPersistentDataContainer().set(KEY, PersistentDataType.STRING, "orbital");
+                        });
+                    }
+                    if ((rainElapsed / 2) % 5 == 0) {
+                        double ang = Math.random() * Math.PI * 2;
+                        double r = Math.random() * radius;
+                        w.strikeLightningEffect(target.clone().add(Math.cos(ang) * r, 0, Math.sin(ang) * r));
+                    }
+                    ticks += 2;
                     return;
                 }
-                w.playSound(target, Sound.ENTITY_GENERIC_EXPLODE, 5f, 0.5f);
-                boom(target, power * 2.5f, false, blocks, p, dmg);
+
+                // phase 3: finale
+                if (finale > 0) {
+                    w.playSound(target, Sound.ENTITY_GENERIC_EXPLODE, 5f, 0.5f);
+                    boom(target, finale, false, blocks, p, dmg);
+                }
                 cancel();
             }
         }.runTaskTimer(this, 0L, 2L);
     }
+
+    // ------------------------------------------------------------ Black Hole
+
+    private void blackHole(Player p, Location center) {
+        World w = center.getWorld();
+        double radius = getConfig().getDouble("blackhole-radius", 12.0);
+        int duration = (int) (getConfig().getDouble("blackhole-seconds", 10.0) * 20);
+        double pull = getConfig().getDouble("blackhole-pull", 0.35);
+        boolean eatBlocks = getConfig().getBoolean("blackhole-eats-blocks", true);
+        int perTick = getConfig().getInt("blackhole-blocks-per-tick", 3);
+        int maxBlocks = getConfig().getInt("blackhole-max-blocks", 300);
+        double dmg = getConfig().getDouble("blackhole-damage", 2.0) * mult("blackhole");
+        boolean pullPlayers = getConfig().getBoolean("blackhole-pulls-players", true);
+
+        w.playSound(center, Sound.ENTITY_WITHER_SPAWN, 2f, 0.5f);
+        p.sendMessage("§5A black hole opens...");
+
+        new BukkitRunnable() {
+            final List<FallingBlock> eaten = new ArrayList<>();
+            int age = 0;
+            int total = 0;
+
+            @Override
+            public void run() {
+                if (age >= duration) {
+                    for (FallingBlock fb : eaten) fb.remove();
+                    eaten.clear();
+                    w.playSound(center, Sound.ENTITY_GENERIC_EXPLODE, 2f, 0.5f);
+                    cancel();
+                    return;
+                }
+
+                w.spawnParticle(Particle.PORTAL, center, 80, 1.5, 1.5, 1.5, 0.8);
+                if (age % 20 == 0) w.playSound(center, Sound.BLOCK_PORTAL_AMBIENT, 1.5f, 0.5f);
+
+                // pull mobs, players and dropped items
+                for (Entity en : w.getNearbyEntities(center, radius, radius, radius)) {
+                    if (en.equals(p)) continue;
+                    boolean living = en instanceof LivingEntity && !(en instanceof ArmorStand);
+                    if (!living && !(en instanceof Item)) continue;
+                    if (en instanceof Player && !pullPlayers) continue;
+
+                    Vector toCenter = center.toVector().subtract(en.getLocation().toVector());
+                    double dist = toCenter.length();
+                    if (dist < 0.5) continue;
+                    if (living && dist < 2.5 && age % 10 == 0 && dmg > 0) {
+                        ((LivingEntity) en).damage(dmg, p);
+                    }
+                    en.setVelocity(en.getVelocity().multiply(0.6).add(toCenter.normalize().multiply(pull)));
+                }
+
+                // rip up blocks
+                if (eatBlocks && total < maxBlocks) {
+                    for (int i = 0; i < perTick; i++) {
+                        double ox = (Math.random() * 2 - 1) * radius;
+                        double oy = (Math.random() * 2 - 1) * radius;
+                        double oz = (Math.random() * 2 - 1) * radius;
+                        if (ox * ox + oy * oy + oz * oz > radius * radius) continue;
+                        Block b = w.getBlockAt(center.getBlockX() + (int) ox,
+                                center.getBlockY() + (int) oy, center.getBlockZ() + (int) oz);
+                        Material type = b.getType();
+                        if (type.isAir() || b.isLiquid() || type.getHardness() < 0) continue;
+                        if (b.getState() instanceof TileState) continue;
+
+                        BlockData bd = b.getBlockData();
+                        Location at = b.getLocation().add(0.5, 0, 0.5);
+                        b.setType(Material.AIR, false);
+                        FallingBlock fb = w.spawnFallingBlock(at, bd);
+                        fb.setDropItem(false);
+                        fb.setHurtEntities(false);
+                        fb.setGravity(false);
+                        eaten.add(fb);
+                        total++;
+                    }
+                }
+
+                // move the ripped-up blocks toward the center
+                for (int i = eaten.size() - 1; i >= 0; i--) {
+                    FallingBlock fb = eaten.get(i);
+                    if (fb.isDead()) {
+                        eaten.remove(i);
+                        continue;
+                    }
+                    Vector v = center.toVector().subtract(fb.getLocation().toVector());
+                    if (v.length() < 1.5) {
+                        fb.remove();
+                        eaten.remove(i);
+                        continue;
+                    }
+                    fb.setVelocity(v.normalize().multiply(0.6));
+                }
+                age++;
+            }
+        }.runTaskTimer(this, 0L, 1L);
+    }
+
+    // ------------------------------------------------------------ Dog Rod
 
     private Location scatter(Location base) {
         double ang = Math.random() * Math.PI * 2;
@@ -746,6 +1172,7 @@ public class AdminGui extends JavaPlugin implements Listener {
         }
 
         int count = getConfig().getInt("dog-count", 100);
+        boolean armor = getConfig().getBoolean("dog-armor", true);
         Location base = p.getLocation();
 
         List<Wolf> mine = new ArrayList<>();
@@ -769,6 +1196,10 @@ public class AdminGui extends JavaPlugin implements Listener {
                 dog.setTamed(true);
                 dog.setOwner(p);
                 dog.getPersistentDataContainer().set(KEY, PersistentDataType.STRING, "dog");
+                if (armor && dog.getEquipment() != null) {
+                    dog.getEquipment().setItem(EquipmentSlot.BODY, new ItemStack(Material.WOLF_ARMOR));
+                    dog.getEquipment().setDropChance(EquipmentSlot.BODY, 0f);
+                }
             });
             spawned++;
         }
